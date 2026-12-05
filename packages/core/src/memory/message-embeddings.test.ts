@@ -147,6 +147,26 @@ describe('buildMessageEmbeddingRows', () => {
     expect(edited.metadata[0]!.content).toBe('rewritten by a later processor');
   });
 
+  it('keeps record keys free of NUL so a run state saved to PostgreSQL still matches on resume', async () => {
+    const embeddedMessages = new Map<string, string>();
+    const vector = { upsert: vi.fn() } as unknown as MastraVector;
+    const options = { embed, maxChunkChars: 100, embeddedMessages, indexName: 'memory_messages' };
+
+    const rows = await buildMessageEmbeddingRows({ ...options, items: [{ message: message() }] });
+    await upsertMessageVectors(vector, 'memory_messages', rows, embeddedMessages);
+
+    expect([...embeddedMessages.keys()].some(key => key.includes('\u0000'))).toBe(false);
+
+    // PostgreSQL drops NUL from stored JSON, keys included. The restored record has to still match.
+    const restored = new Map([...embeddedMessages].map(([key, hash]) => [key.replaceAll('\u0000', ''), hash]));
+    const resumed = await buildMessageEmbeddingRows({
+      ...options,
+      embeddedMessages: restored,
+      items: [{ message: message() }],
+    });
+    expect(resumed.ids).toEqual([]);
+  });
+
   it('still embeds a recorded message for a writer that targets another index', async () => {
     const embeddedMessages = new Map<string, string>();
     const vector = { upsert: vi.fn() } as unknown as MastraVector;
@@ -223,7 +243,7 @@ describe('buildMessageEmbeddingRows', () => {
     });
 
     expect(rows.metadata.map(row => row.message_id)).toEqual(['ok']);
-    expect(rows.embeddedEntries.map(([key]) => key)).toEqual(['i\u0000ok']);
+    expect(rows.embeddedEntries.map(([key]) => key)).toEqual(['i\u001fok']);
     expect(onEmbedError).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'rate limited' }),
       expect.objectContaining({ id: 'bad' }),

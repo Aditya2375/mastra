@@ -378,7 +378,9 @@ export async function buildMessageEmbeddingRows({
           : null;
     if (!text) continue;
 
-    const recordKey = `${indexName ?? ''}\u0000${message.id}`;
+    // The record is saved with the run state, and PostgreSQL JSON cannot hold a NUL, so the
+    // separator must be a character that survives storage.
+    const recordKey = `${indexName ?? ''}\u001f${message.id}`;
     const textHash = await hash64(text);
     if (embeddedMessages?.get(recordKey) === textHash) continue;
 
